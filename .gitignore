@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+backend/twiggy.db*
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Node
+frontend/node_modules/
+frontend/dist/
+
+# Env and local files
+.env
+.env.*
+!.env.example
+.DS_Store
+.idea/
+.vscode/
+
+# Eval run artefacts (commit the .md summaries you want to keep)
+backend/evals/results/*.json
+*.tsbuildinfo
