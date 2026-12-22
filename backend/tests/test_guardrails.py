@@ -71,3 +71,12 @@ def test_blank_env_values_fall_back_to_defaults(monkeypatch):
     monkeypatch.setenv("SIM_TIME_SCALE", " ")
     s = Settings()
     assert s.jwt_secret == "dev-only-change-me" and s.sim_time_scale == 10
+
+
+def test_hindi_allergen_words():
+    assert set(normalize_allergens(["badam", "jhinga", "atta", "dahi", "ghee", "makhan"])) == {
+        "tree_nut",
+        "shellfish",
+        "gluten",
+        "dairy",
+    }

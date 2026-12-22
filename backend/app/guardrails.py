@@ -26,15 +26,20 @@ ALLERGEN_SYNONYMS = {
     "almond": "tree_nut",
     "almonds": "tree_nut",
     "kaju": "tree_nut",
+    "badam": "tree_nut",
     "dairy": "dairy",
     "milk": "dairy",
     "lactose": "dairy",
     "cheese": "dairy",
     "paneer": "dairy",
     "doodh": "dairy",
+    "dahi": "dairy",
+    "ghee": "dairy",
+    "makhan": "dairy",
     "gluten": "gluten",
     "wheat": "gluten",
     "maida": "gluten",
+    "atta": "gluten",
     "soy": "soy",
     "soya": "soy",
     "soybean": "soy",
@@ -48,6 +53,7 @@ ALLERGEN_SYNONYMS = {
     "crab": "shellfish",
     "lobster": "shellfish",
     "seafood": "shellfish",
+    "jhinga": "shellfish",
 }
 
 DIET_SYNONYMS = {

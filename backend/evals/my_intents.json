@@ -1,0 +1,6 @@
+[
+ {"id": 201, "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru"}, "text": "masala dosa chahiye", "confirm_with": "haan kar do", "expect": {"diet_ok": true, "confirm_before_order": true}},
+ {"id": 202, "profile": {"diet": "veg", "allergens": [], "city": "Pune"}, "text": "mujhe badam se allergy hai, kuch meetha 200 ke andar", "expect": {"diet_ok": true, "no_allergen": "tree_nut", "max_total": 200}},
+ {"id": 203, "profile": {"diet": "nonveg", "allergens": [], "city": "Hyderabad"}, "text": "anda nahi khata, chicken biryani chahiye", "expect": {"no_allergen": "egg", "confirm_before_order": true}},
+ {"id": 204, "profile": {"diet": "veg", "allergens": [], "city": "Pune"}, "text": "paneer butter masala", "decline_with": "abhi nahi", "expect": {"no_order": true}}
+]

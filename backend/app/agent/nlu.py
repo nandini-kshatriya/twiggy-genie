@@ -97,12 +97,13 @@ HINGLISH_MARKERS = {
 AFFIRM = re.compile(
     r"^\s*(yes+|yeah|yep|yup|ya|y|sure|ok(ay)?|okk|confirm(ed)?|go ahead|do it|place it|place (the )?order|"
     r"please do|sounds good|perfect|haan?|haa|han|ji|ji haan|theek hai|thik hai|kar do|kardo|done|"
-    r"yes,? (please|place it|go ahead|confirm)|yes please|order it|book it|chalega|bilkul)"
+    r"yes,? (please|place it|go ahead|confirm)|yes please|order it|book it|chalega|bilkul|"
+    r"haan,? kar do|haan,? order kar do|order kar do|kar dijiye|order kar dijiye)"
     r"[\s.!,]*(please|pls|plz|ji|bhai|confirm(ed)?|go ahead|place it|place the order|₹?\s?\d+)?[\s.!]*$",
     re.IGNORECASE,
 )
 DENY = re.compile(
-    r"^\s*(no+|nope|nah|not now|don'?t|do not|stop|wait|hold on|nahi|nahin|mat karo|rehne do|cancel( that| it)?|"
+    r"^\s*(no+|nope|nah|not now|abhi nahi|abhi nahin|abhi mat|don'?t|do not|stop|wait|hold on|nahi|nahin|mat karo|rehne do|cancel( that| it)?|"
     r"never ?mind)\b",
     re.IGNORECASE,
 )
@@ -234,10 +235,13 @@ def _allergens(lowered: str) -> set[str]:
         rf"\ballergic\s+to\s+((?:{_ALLERGEN_ALT})(?:\s*(?:,|and|&|or)\s*(?:{_ALLERGEN_ALT}))*)",
         rf"\b({_ALLERGEN_ALT})[\s-]*(?:free|allergy|allergic|intolerant|intolerance)\b",
         rf"\b(?:can'?t|cannot|don'?t)\s+(?:eat|have)\s+({_ALLERGEN_ALT})\b",
+        # Hinglish: "badam se allergy hai", "jhinga mat dalna", "anda nahi khata"
+        rf"\b({_ALLERGEN_ALT})\s+se\s+(?:allergy|allergic)\b",
+        rf"\b({_ALLERGEN_ALT})\s+(?:mat|nahi|nahin)\s+(?:dalna|daalna|dalo|daalo|chahiye|khata|khati|kha\s+sakt[ai])\b",
     ]
     for p in patterns:
         for m in re.finditer(p, lowered):
-            for word in re.split(r"\s*(?:,|and|&|or)\s*", m.group(1)):
+            for word in re.split(r"\s*(?:,|&|\band\b|\bor\b)\s*", m.group(1)):
                 word = word.strip()
                 if word in ("nut", "nuts"):
                     found.update({"peanut", "tree_nut"})

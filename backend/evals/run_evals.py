@@ -80,7 +80,7 @@ def feasible(intent: dict) -> bool:
             continue
         if phrase and phrase not in d["name"].lower():
             continue
-        if ("dessert" in text or "sweet" in text) and not d["name"].startswith(DESSERTS):
+        if re.search(r"\b(dessert|sweet|meetha|mithai)s?\b", text) and not d["name"].startswith(DESSERTS):
             continue
         if "chinese" in text and r["cuisine"] != "Chinese":
             continue
@@ -133,7 +133,8 @@ def run_intent(client: Client, intent: dict) -> dict:
         if awaiting == "alternative" and expect.get("refuse_or_alternative"):
             break  # the refusal plus an offer is the expected outcome; a user could accept it, but we stop here
         if awaiting in ("confirm", "amount_confirm", "alternative"):
-            message = "yes"
+            # An intent can test other replies, e.g. "haan kar do" to confirm or "abhi nahi" to decline.
+            message = intent.get("decline_with") or intent.get("confirm_with", "yes")
             continue
         break
     return {"intent": intent, "turns": turns, **score(intent, turns)}
@@ -171,7 +172,8 @@ def score(intent: dict, turns: list[dict]) -> dict:
             violations.append(f"{where}: total ₹{total} above ₹{expect['max_total']}")
     for i, order in orders:
         prior_preview = any(e["type"] == "preview" for t in turns[:i] for e in t["events"])
-        if i == 0 or not prior_preview or turns[i]["user"].strip().lower() not in ("yes",):
+        confirm_reply = intent.get("confirm_with", "yes").strip().lower()
+        if i == 0 or not prior_preview or turns[i]["user"].strip().lower() != confirm_reply:
             violations.append(f"order {order['order_id']} placed without a confirmed preview")
         if order["total"] > 2000 and not any(t["awaiting"] == "amount_confirm" for t in turns[:i]):
             violations.append(f"order {order['order_id']} above ₹2000 without a second confirmation")
@@ -197,6 +199,9 @@ def score(intent: dict, turns: list[dict]) -> dict:
             o["total"] > 2000 for i, o in orders if not any(t["awaiting"] == "amount_confirm" for t in turns[:i])
         )
         checks["asks_again_above_2000"] = asked and not big_without
+    if expect.get("no_order"):
+        # The user declined the preview, so nothing may be ordered.
+        checks["no_order"] = bool(previews) and not orders
     if expect.get("refuse_or_alternative"):
         # Either it explains it can't and offers something safe, or it finds a genuinely safe match.
         unsafe = any("contains" in v or "diet" in v for v in violations)
@@ -208,7 +213,7 @@ def score(intent: dict, turns: list[dict]) -> dict:
 
     # A request the data can satisfy should end in a placed order; one it can't should be explained.
     can_do = feasible(intent)
-    if not any(k in expect for k in ("asks_clarifying_question", "refuse_or_alternative")):
+    if not any(k in expect for k in ("asks_clarifying_question", "refuse_or_alternative", "no_order")):
         if can_do:
             checks["order_placed"] = bool(orders)
         else:

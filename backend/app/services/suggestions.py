@@ -52,17 +52,31 @@ async def fetch_weather(city: str) -> dict | None:
 
 
 SLOT_PROMPTS = {
-    "breakfast": ["Idli or dosa for breakfast", "A light breakfast under ₹200"],
-    "lunch": ["A veg thali for lunch", "Biryani for lunch under ₹400"],
-    "snacks": ["Some chaat for the evening", "A quick snack under ₹150"],
-    "dinner": ["Something spicy for dinner", "Dal makhani and jeera rice"],
-    "late night": ["What's open late right now?", "A dessert under ₹200"],
+    "breakfast": [
+        "Idli or dosa for breakfast",
+        "A light breakfast under ₹200",
+        "Rava upma or medu vada, something quick",
+    ],
+    "lunch": ["A veg thali for lunch", "Biryani for lunch under ₹400", "A light lunch in 30 minutes"],
+    "snacks": ["Some chaat for the evening", "A quick snack under ₹150", "Vada pav or pav bhaji"],
+    "dinner": ["Something spicy for dinner", "Dal makhani and jeera rice", "Kadai paneer for two"],
+    "late night": ["What's open late right now?", "A dessert under ₹200", "Something light before bed"],
 }
+WEEKEND_PROMPT = "Weekend treat: biryani for the family"
+
+
+def slot_prompts(now: datetime | None = None) -> tuple[str, list[str]]:
+    """The meal slot and its prompts. Saturday and Sunday lunch and dinner lead with a weekend treat."""
+    now = (now or datetime.now(IST)).astimezone(IST)
+    slot = meal_slot(now)
+    prompts = list(SLOT_PROMPTS[slot])
+    if now.weekday() >= 5 and slot in ("lunch", "dinner"):
+        prompts.insert(0, WEEKEND_PROMPT)
+    return slot, prompts
 
 
 async def suggestions(city: str, now: datetime | None = None) -> dict:
-    slot = meal_slot(now)
-    prompts = list(SLOT_PROMPTS[slot])
+    slot, prompts = slot_prompts(now)
     weather = await fetch_weather(city)
     note = None
     if weather:
