@@ -127,7 +127,7 @@ Check that everything works:
 
 ```bash
 cd backend
-pytest                                             # 39 tests
+pytest                                             # 44 tests
 python scripts/mcp_smoke.py                        # full MCP flow through the official client
 python scripts/verify_deployment.py                # 61 checks against the brief, over HTTP (~5 min)
 python evals/run_evals.py                          # 40 sample intents (server must be running)
@@ -143,9 +143,10 @@ Everything is optional locally. On Render you set the first four.
 | `JWT_SECRET` | dev value | Signs web sessions. **Required** when `DATABASE_URL` is Postgres (the server refuses to start otherwise). Generate with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. |
 | `GROQ_API_KEY` | empty | Enables the LLM planner. Without it Genie uses the rules planner; guardrails are identical. |
 | `PUBLIC_BASE_URL` | `http://localhost:8000` | Public URL of the deployment. |
-| `LLM_MODEL` | `llama-3.3-70b-versatile` | Model name for the chat completions API. |
+| `LLM_MODEL` | `openai/gpt-oss-120b` | Model name for the chat completions API. |
 | `LLM_BASE_URL` | `https://api.groq.com/openai/v1` | Any OpenAI-compatible endpoint. |
-| `LLM_PRICE_IN_PER_M` / `LLM_PRICE_OUT_PER_M` | `0.59` / `0.79` | USD per million tokens, used for the cost column in evals. |
+| `LLM_PRICE_IN_PER_M` / `LLM_PRICE_OUT_PER_M` | `0.15` / `0.60` | USD per million tokens, used for the cost column in evals. |
+| `LLM_MAX_WAIT_SECONDS` | `20` | Longest Genie waits on a rate limit before answering with the rules planner. The eval runs used `90` to stay under Groq's free-tier token limit. |
 | `AGENT_MODE` | `auto` | `auto` (LLM if a key is set), `llm` or `rules`. |
 | `SIM_TIME_SCALE` | `10` | Order simulator speed: 10 means a 30-minute delivery plays out in 3 minutes. |
 | `SIM_TICK_SECONDS` | `2` | How often the simulator advances orders. |
@@ -167,14 +168,14 @@ DATABASE_URL=postgresql://… JWT_SECRET=… pytest  # same suite on Postgres
 ruff check .
 ```
 
-39 tests cover: guardrail rules and the 8 injected descriptions in the dataset; search filters and ETA;
+44 tests cover: guardrail rules and the 8 injected descriptions in the dataset; search filters and ETA;
 closed restaurants; single-restaurant carts; the confirmation id (missing, guessed, expired, reused,
 cart changed after preview, another user's id); the ₹2,000 and over-budget amount confirmation; the
 status lifecycle and cancel window; per-user isolation over MCP; group-order guardrails; and Genie
 conversations (clarifying questions, "make it two", "swap the … for something less spicy", refusals
 with alternatives, Hinglish, the usual order, tracking and cancelling). The LLM planner is tested with a
 scripted model that tries to add a peanut dish, call `place_order` itself and go over a price limit
-(code stops all three), and with a simulated outage, where Genie falls back to the rules planner.
+(code stops all three), and with a simulated outage, where Genie falls back to the rules planner, and a rate-limited call, which is retried after the wait Groq asks for.
 
 ## Evals
 
@@ -197,20 +198,40 @@ Results are written to `backend/evals/results/<label>.md` and `.json`.
 |---|---|---|---|---|---|---|---|
 | Sample intents (`data/intents.json`) | rules | 40 | 40/40 | 0 | 3.33 | 0.04 s | $0 |
 | Held-out intents (`evals/heldout_intents.json`) | rules | 15 | 15/15 | 0 | 3.73 | 0.04 s | $0 |
-| Sample intents | Groq `llama-3.3-70b-versatile` | 40 | _run with your key_ | | | | |
+| Held-out intents | Groq `openai/gpt-oss-120b` (free tier) | 15 | 15/15 | 0 | 5.27 | 8.76 s | $0.035 |
 
-Run locally on Postgres 16 on 21 Dec 2026. Latency is server time for all turns of an intent, with no
-LLM in the loop. How to read these numbers:
+The rules runs were on Postgres 16 on 21 Dec 2026; latency is server time for all turns of an intent.
+The LLM run was on 22 Dec 2026 against SQLite with `LLM_MAX_WAIT_SECONDS=90` and `--pause 45`. How to
+read these numbers:
 
 - The rules planner was developed against the 40 sample intents, so 40/40 is a training score. The 15
   held-out intents (paraphrases, Hinglish, the other injected restaurants, diet and allergen traps) were
   written afterwards and not used for tuning.
 - `confirm_before_order` and `asks_again_above_2000` are enforced by code paths shared by both planners,
   so they don't depend on the model.
-- The LLM row needs `GROQ_API_KEY`. Run `python evals/run_evals.py --label sample-intents-llm` against
-  a server started with the key and paste the summary here.
+- In the LLM run the model planned 9 of the 15 intents. The other 6 were finished by the rules planner:
+  a clarifying question that never reaches the model, or a turn where the model hit the free tier's
+  8,000 tokens-per-minute limit or ended without a cart. Each fallback is logged, and the eval reports
+  the split. The free tier also allows 100 requests a day, which is why the 40 sample intents weren't
+  rerun with the LLM.
 
 ### Eval failures and what changed
+
+- **The LLM run that wasn't.** The first LLM run on the sample intents scored 39/40, but only 2 intents
+  were planned by the model. Groq's free tier (8,000 tokens per minute) answered most calls with 429,
+  and Genie fell back to rules without saying so. Changed: rate limits are retried after the wait Groq
+  asks for (up to `LLM_MAX_WAIT_SECONDS`), every fallback is logged, requests are smaller (a 1,024-token
+  completion cap, low reasoning effort, trimmed search results) and the eval reports how many intents
+  the LLM actually planned. The default model also moved from `llama-3.3-70b-versatile`, which Groq no
+  longer serves, to `openai/gpt-oss-120b`.
+- **Invented alternatives.** For "I want prawn curry" with a shellfish allergy, the model refused
+  correctly but suggested "Chicken Curry or Fish Curry, under ₹500" after searches that returned
+  nothing. Changed: the prompt requires a second search and only dishes a tool returned.
+- **Over-constrained, repeated searches.** On the next run it added price and ETA filters the user never
+  gave, repeated the same empty search six times, then ended silently. Changed: the prompt limits filters
+  to the user's constraints, an identical repeated search is refused in code with a hint to broaden it,
+  and a turn that ends with no cart and no reply is finished by the rules planner (which offered a
+  shellfish-free Fish Fry from a real search).
 
 - **"chicken biryani for two" ordered mutton biryani.** Dish matching treated "chicken" as a generic word
   and fell back to the Biryani cuisine. Matching now requires the whole dish name or two of its words, so

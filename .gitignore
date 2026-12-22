@@ -14,6 +14,7 @@ backend/twiggy.db*
 # Node
 frontend/node_modules/
 frontend/dist/
+*.tsbuildinfo
 
 # Env and local files
 .env
@@ -25,4 +26,3 @@ frontend/dist/
 
 # Eval run artefacts (commit the .md summaries you want to keep)
 backend/evals/results/*.json
-*.tsbuildinfo

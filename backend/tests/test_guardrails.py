@@ -62,3 +62,12 @@ def test_eta_and_hours():
     assert within_hours("18:00-02:00", datetime(2026, 12, 21, 1, 30, tzinfo=IST))
     assert not within_hours("18:00-02:00", datetime(2026, 12, 21, 12, 0, tzinfo=IST))
     assert within_hours("10:00-23:00", datetime(2026, 12, 21, 12, 0, tzinfo=IST))
+
+
+def test_blank_env_values_fall_back_to_defaults(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.setenv("JWT_SECRET", "")
+    monkeypatch.setenv("SIM_TIME_SCALE", " ")
+    s = Settings()
+    assert s.jwt_secret == "dev-only-change-me" and s.sim_time_scale == 10

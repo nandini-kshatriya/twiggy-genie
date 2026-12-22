@@ -22,7 +22,7 @@ log = logging.getLogger("twiggy")
 
 
 def _check_production_settings() -> None:
-    if not settings.is_sqlite and settings.jwt_secret == "dev-only-change-me":
+    if not settings.is_sqlite and settings.jwt_secret in ("", "dev-only-change-me"):
         raise RuntimeError("Set JWT_SECRET before running against a real database.")
 
 

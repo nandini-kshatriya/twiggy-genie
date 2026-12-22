@@ -242,3 +242,77 @@ def test_llm_outage_falls_back_to_rules(chat, monkeypatch):
     monkeypatch.setattr(Settings, "llm_enabled", property(lambda self: True))
     r = chat(diet="veg").say("masala dosa")
     assert r["preview"] and r["done"]["metrics"]["mode"] == "rules"
+
+
+def test_llm_rate_limit_is_retried(chat, monkeypatch):
+    script = [
+        [_tool_call("add_to_cart", {"dish_id": "D0001"}, "c1")],
+        [{"choices": [{"delta": {"content": "Added a Mysore Masala Dosa."}}]}],
+    ]
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx.Response(429, text="rate limited", headers={"x-ratelimit-reset-tokens": "10ms"})
+        return httpx.Response(200, text=_sse(script[len(calls) - 2]), headers={"content-type": "text/event-stream"})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        llm.httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw)
+    )
+    monkeypatch.setattr(Settings, "llm_enabled", property(lambda self: True))
+    r = chat(diet="veg").say("masala dosa")
+    assert r["done"]["metrics"]["mode"] == "llm" and r["preview"]["items"][0]["dish_id"] == "D0001"
+    assert len(calls) == 3
+
+
+def test_retry_after_parsing():
+    h = httpx.Headers({"x-ratelimit-reset-tokens": "1m2.5s", "x-ratelimit-reset-requests": "450ms"})
+    assert llm._retry_after(h) == 62.5
+    assert llm._retry_after(httpx.Headers({"retry-after": "3"})) == 3.0
+
+
+def test_llm_silent_empty_turn_falls_back_to_rules(chat, monkeypatch):
+    script = [
+        [_tool_call("search_restaurants", {"query": "masala dosa", "max_price": 10}, "c1")],
+        [{"choices": [{"delta": {}}]}],
+    ]
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(200, text=_sse(script[len(calls) - 1]), headers={"content-type": "text/event-stream"})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        llm.httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw)
+    )
+    monkeypatch.setattr(Settings, "llm_enabled", property(lambda self: True))
+    r = chat(diet="veg").say("masala dosa")
+    assert r["preview"] and r["done"]["metrics"]["mode"] == "rules"
+    assert "What would you like me to add?" not in r["reply"]
+
+
+def test_llm_repeated_search_is_not_rerun(chat, monkeypatch):
+    search = {"query": "masala dosa"}
+    script = [
+        [_tool_call("search_restaurants", search, "c1")],
+        [_tool_call("search_restaurants", search, "c2")],
+        [_tool_call("add_to_cart", {"dish_id": "D0001"}, "c3")],
+        [{"choices": [{"delta": {"content": "Added a Mysore Masala Dosa."}}]}],
+    ]
+    seen = []
+
+    def handler(request):
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, text=_sse(script[len(seen) - 1]), headers={"content-type": "text/event-stream"})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        llm.httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw)
+    )
+    monkeypatch.setattr(Settings, "llm_enabled", property(lambda self: True))
+    r = chat(diet="veg").say("masala dosa")
+    assert [t["name"] for t in r["tools"]].count("search_restaurants") == 1
+    assert any(m.get("role") == "tool" and "already ran this exact search" in m["content"] for m in seen[2]["messages"])

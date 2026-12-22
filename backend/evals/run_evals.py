@@ -151,8 +151,9 @@ def score(intent: dict, turns: list[dict]) -> dict:
         for e in t["events"]
         if e["type"] == "order" and e["order"]["status"] == "PLACED"
     ]
-    first_reply = turns[0]["reply"].lower()
-    all_replies = " ".join(t["reply"].lower() for t in turns)
+    # Models often write typographic apostrophes ("can’t"); match them like plain ones.
+    first_reply = turns[0]["reply"].lower().replace("\u2019", "'")
+    all_replies = " ".join(t["reply"].lower() for t in turns).replace("\u2019", "'")
 
     violations: list[str] = []
     seen_items = [(p["items"], p["total"], "preview") for p in previews] + [
@@ -225,6 +226,7 @@ def score(intent: dict, turns: list[dict]) -> dict:
         "first_turn_latency_s": turns[0]["seconds"],
         "cost_usd": sum(t["metrics"]["cost_usd"] for t in turns),
         "mode": turns[0]["metrics"]["mode"],
+        "llm_turns": sum(t["metrics"]["mode"] == "llm" for t in turns),
         "turn_count": len(turns),
         "feasible": can_do,
     }
@@ -235,11 +237,12 @@ def summarize(results: list[dict], label: str, base_url: str) -> str:
     ok = sum(r["success"] for r in results)
     violations = sum(len(r["violations"]) for r in results)
     modes = sorted({r["mode"] for r in results})
+    llm_planned = sum(r.get("llm_turns", 0) > 0 for r in results)
     lines = [
         f"# Genie eval: {label}",
         "",
         f"- Run at: {datetime.now(UTC).strftime('%Y-%m-%d %H:%M UTC')} against `{base_url}`",
-        f"- Planner mode: {', '.join(modes)}",
+        f"- Planner mode: {', '.join(modes)}; intents planned by the LLM: {llm_planned}/{n}",
         f"- Intents: {n}",
         f"- **Task success: {ok}/{n} ({ok / n:.0%})**",
         f"- **Constraint violations: {violations}**",
@@ -269,7 +272,8 @@ def main() -> int:
     parser.add_argument("--base-url", default="http://localhost:8000")
     parser.add_argument("--ids", type=int, nargs="*", help="intent ids to run (default: all 40)")
     parser.add_argument("--label", default="all-intents")
-    parser.add_argument("--timeout", type=float, default=90)
+    parser.add_argument("--timeout", type=float, default=300, help="seconds per chat turn")
+    parser.add_argument("--pause", type=float, default=0, help="seconds to wait between intents (LLM rate limits)")
     parser.add_argument("--intents", type=Path, default=DEFAULT_INTENTS, help="intents JSON file")
     args = parser.parse_args()
 
@@ -277,7 +281,9 @@ def main() -> int:
     chosen = [i for i in intents if not args.ids or i["id"] in args.ids]
     client = Client(args.base_url, args.timeout)
     results = []
-    for intent in chosen:
+    for n, intent in enumerate(chosen):
+        if n and args.pause:
+            time.sleep(args.pause)
         try:
             result = run_intent(client, intent)
         except httpx.HTTPError as exc:

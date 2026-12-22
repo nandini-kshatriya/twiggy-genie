@@ -6,6 +6,7 @@ order only on an explicit yes (twice for large or over-budget orders). The
 planner (LLM or rules) only chooses dishes and writes the explanation.
 """
 
+import logging
 import re
 import time
 from collections.abc import AsyncIterator
@@ -24,6 +25,8 @@ from .nlu import Parsed, parse
 from .replies import Reply, amount_prompt, preview_prompt, rupees
 from .state import ConversationState, RequestSpec
 from .tools import ToolCall, ToolRunner
+
+log = logging.getLogger("twiggy.genie")
 
 
 def _profile(user_id: int) -> dict:
@@ -410,19 +413,24 @@ async def _dispatch(t: Turn, p: Parsed, profile: dict) -> AsyncIterator[dict]:
                 elif kind == "tool":
                     yield tool_event(value)
                     t.emitted_calls = len(t.runner.calls)
-            planned_by_llm = True
             cart = await _cart(t)
             t.emitted_calls = len(t.runner.calls)
-            if not cart["items"]:
+            if cart["items"]:
+                planned_by_llm = True
+                async for e in _preview(t):
+                    yield e
+                return
+            if streamed:
+                # The model answered in words (a question, or a refusal with suggestions) without adding anything.
+                planned_by_llm = True
                 st.clarify_count += 1
                 st.awaiting, st.clarify_text = "clarify", t.text
-                if not streamed:
-                    yield t.say(Reply("What would you like me to add?", "Kya add karun?"))
                 return
-            async for e in _preview(t):
-                yield e
-            return
-        except llm.LLMUnavailable:
+            # It searched but ended with neither a cart nor a reply; let the rules planner finish the turn.
+            log.warning("LLM planner ended without a cart or a reply; using the rules planner")
+            t.mode = "rules"
+        except llm.LLMUnavailable as exc:
+            log.warning("LLM planner unavailable, using the rules planner: %s", exc)
             if t.runner.calls or t.reply_parts:
                 yield t.say(
                     Reply(
