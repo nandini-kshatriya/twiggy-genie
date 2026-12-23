@@ -286,9 +286,9 @@ read these numbers:
 | G2 | Preference memory: "Hi" offers your usual, and "the usual" re-orders it | Done |
 | G3 | Live order tracking pushed into the chat (SSE) | Done |
 | Bonus | Voice in and out (browser speech, English and Hindi) | Done (recognition needs Chrome or Edge) |
-| Bonus | Hinglish understanding and replies | Done (common phrases, and the LLM handles free-form Hinglish) |
+| Bonus | Hinglish understanding and replies | Done (yes/no replies, allergies said in Hindi, and the LLM handles free-form Hinglish) |
 | Bonus | Group orders via shared link | Done |
-| Bonus | Suggestions by time of day and weather (Open-Meteo) | Done |
+| Bonus | Suggestions by time of day, weekend and weather (Open-Meteo) | Done |
 | UI | Landing page, restaurant listings (search, cuisine rail, filters, sorting), menus with dish safety labels, cart and checkout with budget meter, live tracking with route view, order history with reorder, profile and token management, responsive with a mobile tab bar | Done |
 
 Known limits: the delivery address is text plus the city centre's coordinates (no geocoding). There are
@@ -335,8 +335,8 @@ backend/
     agent/             genie.py (turn loop), nlu.py, rules.py, llm.py, tools.py, state.py, replies.py
     api/               REST routes: accounts, commerce, chat, groups
   data/                dataset (restaurants, dishes, intents)
-  evals/               run_evals.py, heldout_intents.json, results/
-  scripts/            mcp_smoke.py (official MCP client), verify_deployment.py (checks a deployment against the brief)
+  evals/               run_evals.py, heldout_intents.json, my_intents.json, results/
+  scripts/             mcp_smoke.py (official MCP client), verify_deployment.py (checks a deployment against the brief)
   tests/
 frontend/
   src/pages/           Landing, Auth, Home, Restaurant, Cart, Genie, Orders, OrderDetail, Profile, Group

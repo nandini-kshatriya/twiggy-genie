@@ -42,11 +42,11 @@ guardrails as a request over `/mcp`.
 | `profiles` | 1:1 with users: `diet`, `allergens` (JSON), `city`, `address_line`, `lat`, `lng`, `default_budget` |
 | `api_tokens` | MCP / automation tokens: SHA-256 hash only, prefix for display, `last_used_at`, `revoked_at` |
 | `restaurants`, `dishes` | Seeded from the dataset with the original ids (R001…, D0001…) |
-| `carts` | One per user; `restaurant_id` (a cart holds one restaurant), `share_code` for group orders, `version` |
-| `cart_items` | `(cart, dish, added_by)` unique; `added_by` is empty for the owner or a group guest's name |
+| `carts` | One per user, with `restaurant_id` (a cart holds one restaurant), `share_code` for group orders and `version` |
+| `cart_items` | `(cart, dish, added_by)` is unique. `added_by` is empty for the owner, or a group guest's name |
 | `order_previews` | The confirmation id: `fingerprint` of cart + address, `snapshot`, `total`, `requires_amount_confirmation`, `expires_at`, `used_at` |
 | `orders` | `confirmation_id` (unique FK, so one preview → at most one order), status, totals, address snapshot, ETA, `schedule` |
-| `order_items`, `order_events` | Line items with prices at order time; status history |
+| `order_items`, `order_events` | Line items with prices at order time, and the status history |
 | `conversations`, `chat_messages` | Genie's per-conversation state (constraints, pending preview, offers) and transcript |
 
 Every cart, preview, order and conversation is keyed by `user_id`, and every lookup filters by the
@@ -74,9 +74,9 @@ add_to_cart ─▶ preview_order ──▶ confirmation_id (cnf_…, 5 min, sing
                shown to user ───────▶ place_order(confirmation_id[, confirm_total])
 ```
 
-`place_order` checks, in order: the id exists and belongs to the caller; it is unused; it hasn't
-expired; the current cart and delivery address hash to the same **fingerprint** the preview was issued
-for; the restaurant is still open and every item is still safe for the caller; and, if the preview said
+`place_order` checks, in order: the id exists and belongs to the caller, it is unused, it hasn't
+expired, the current cart and delivery address hash to the same **fingerprint** the preview was issued
+for, the restaurant is still open and every item is still safe for the caller, and, if the preview said
 so, `confirm_total` equals the previewed total. The id is then claimed with
 `UPDATE … SET used_at = now() WHERE id = ? AND used_at IS NULL`, so two concurrent calls can't both
 succeed (tested: 10 parallel calls → one 201, nine 409s). `orders.confirmation_id` is also unique.
@@ -105,7 +105,8 @@ They are layered so no single component has to be right:
    caught too. Closed restaurants are rejected at add, preview and place.
 2. **Per-request tightening.** Tools accept `avoid_allergens` and `diet` for things the user says in
    chat ("no dairy today"). They are merged with the profile using `strictest_diet` and set union, so
-   they can only make rules stricter. Genie also injects its conversation constraints into every tool
+   they can only make rules stricter. Allergies said in Hindi or Hinglish ("badam se allergy hai",
+   "anda nahi khata") are recognised too. Genie also injects its conversation constraints into every tool
    call it makes, whether or not the planner passed them.
 3. **Price ceilings.** If the user said "under ₹300", Genie's tool runner rolls back any cart change
    that pushes the total over it and returns a `BUDGET_LIMIT` error to the planner.
@@ -159,13 +160,21 @@ The decision is in code so it's predictable and testable:
 
 ### Planners
 
-- **LLM planner** (`agent/llm.py`): Groq's OpenAI-compatible API with streaming and tool calling.
-  It gets the profile, the parsed constraints and the last few turns. Its tool results are compacted to
-  keep prompts small. It may call search, menu, cart and tracking tools for up to 6 rounds; tool errors
-  (e.g. `ALLERGEN_BLOCKED`) go back to it as tool messages.
+- **LLM planner** (`agent/llm.py`): Groq's OpenAI-compatible API (`openai/gpt-oss-120b`) with
+  streaming and tool calling. It gets the profile, the parsed constraints and the last few turns. It may
+  call search, menu, cart and tracking tools for up to 6 rounds, and tool errors (e.g. `ALLERGEN_BLOCKED`)
+  go back to it as tool messages. It is never given `preview_order` or `place_order`.
+- **Working within the free tier.** Groq's free tier allows 8,000 tokens a minute, so requests are kept
+  small: search results are trimmed, the completion is capped at 1,024 tokens and reasoning effort is
+  low. A rate-limited call (HTTP 429) is retried after the wait Groq asks for, up to
+  `LLM_MAX_WAIT_SECONDS`. Every fallback to the rules planner is logged, and the evals report how many
+  intents the LLM actually planned.
+- **Guards on the model's behaviour.** The prompt allows only the filters the user asked for and only
+  dishes a tool returned. An identical repeated search is refused in code with a hint to broaden it. A
+  turn that ends with no cart and no reply is finished by the rules planner.
 - **Rules planner** (`agent/rules.py`): deterministic search → score → add. It's used when no key is
-  set, when the LLM call fails (Genie falls back mid-turn and says so), and as the reproducible eval
-  baseline.
+  set, when the LLM call fails (Genie falls back mid-turn, and says so if it had already started), and as
+  the reproducible eval baseline.
 
 Both go through the same `ToolRunner`, so the trace in the UI, the constraint injection and the price
 rollback are identical.
@@ -182,9 +191,9 @@ rollback are identical.
   OUT_FOR_DELIVERY at the prep time, DELIVERED at the ETA. These are simulated minutes, scaled by
   `SIM_TIME_SCALE` (10 → a 30-minute order plays out in 3 real minutes). One exception: the kitchen never
   starts before `CANCEL_WINDOW_SECONDS` (120) of real time, so an assistant that takes a while between
-  placing and cancelling still can; a fast simulator must not make cancellation a race. Status is a pure function of the
-  schedule and the clock. A background task advances stored orders and pushes events; `track_order`
-  also advances on read, so status is right even after a restart or on a sleeping instance. Cancelling is
+  placing and cancelling still can. A fast simulator must not make cancellation a race. Status is a pure
+  function of the schedule and the clock. A background task advances stored orders and pushes events, and
+  `track_order` also advances on read, so status is right even after a restart or on a sleeping instance. Cancelling is
   allowed while PLACED or ACCEPTED.
 - **Live updates**: cart and order changes from any source (web, Genie, an external MCP client) are
   published to an in-process event bus and streamed over `GET /api/events` (SSE). That's what lets the
@@ -199,8 +208,8 @@ React + Vite + TypeScript, served by FastAPI from `frontend/dist`, so there is o
 and no CORS setup in production. One session context (`src/lib/session.tsx`) holds the profile, the
 live cart and orders. It is fed by REST calls and by the `/api/events` SSE stream, so browsing, Genie,
 checkout and an external MCP client all show the same cart within a second. Routes: landing and auth
-(public); home/search, restaurant menu, cart/checkout, Genie, orders, order tracking and profile
-(signed in); `/g/<code>` for group-order guests (no account). Below 720px the header collapses and a
+are public. Home/search, restaurant menu, cart/checkout, Genie, orders, order tracking and profile
+need sign-in. `/g/<code>` is for group-order guests (no account). Below 720px the header collapses and a
 bottom tab bar plus a floating "View cart" bar take over.
 
 The REST listing endpoint adds `sort` and a few card fields (`min_eta_minutes`, `cost_for_one`,
@@ -213,7 +222,7 @@ and avoids licensing questions. A `public/food/manifest.json` mapping can swap i
 
 ## Trade-offs
 
-- **`is_open` enforced; opening hours not by default.** The dataset README says restaurants with
+- **`is_open` is enforced, opening hours not by default.** The dataset README says restaurants with
   `is_open: false` must not take orders, and that is always enforced. `open_hours` (IST) is returned with
   every restaurant and can be enforced with `ENFORCE_OPEN_HOURS=true`. It is off by default so automated
   tests that run at night IST (e.g. `add_to_cart D0001`) don't fail on a 10:00–23:00 restaurant.
@@ -234,12 +243,14 @@ and avoids licensing questions. A `public/food/manifest.json` mapping can swap i
   city centre.
 - **No fees or taxes.** Totals equal the item subtotal, which keeps "under ₹300" unambiguous.
 - **Eval oracle scope.** The eval's feasibility check knows hard constraints (city, open, diet,
-  allergens, price, named dish, dessert, cuisine) but not soft ones like "spicy" or "light". Those are
+  allergens, price, named dish, dessert including the Hindi meetha and mithai, cuisine) but not soft ones like "spicy" or "light". Those are
   checked by the Genie tests instead.
 
 ## What I'd do next
 
-Run the LLM evals on several models and track per-intent regressions in CI; geocode addresses and use
-real road distance; enforce opening hours with an "opens at 18:00" answer; add OAuth 2.1 so assistants
-like Claude.ai can connect without pasting a token; move the event bus to Postgres `LISTEN/NOTIFY`;
-rate-limit `/api/eval/token` per IP.
+- Run the LLM evals on several models and track per-intent regressions in CI.
+- Geocode addresses and use real road distance.
+- Enforce opening hours with an "opens at 18:00" answer.
+- Add OAuth 2.1, so assistants can connect without pasting a token.
+- Move the event bus to Postgres `LISTEN/NOTIFY`.
+- Rate-limit `/api/eval/token` per IP.
