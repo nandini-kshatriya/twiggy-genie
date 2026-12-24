@@ -131,7 +131,7 @@ Check that everything works:
 
 ```bash
 cd backend
-pytest                                             # 51 tests
+pytest                                             # 56 tests
 python scripts/mcp_smoke.py                        # full MCP flow through the official client
 python scripts/verify_deployment.py                # 61 checks against the brief, over HTTP (~5 min)
 python evals/run_evals.py                          # 40 sample intents (server must be running)
@@ -172,7 +172,7 @@ DATABASE_URL=postgresql://… JWT_SECRET=… pytest  # same suite on Postgres
 ruff check .
 ```
 
-51 tests cover:
+56 tests cover:
 
 - guardrail rules and the 8 injected descriptions in the dataset
 - search filters, ETA and closed restaurants
@@ -182,6 +182,7 @@ ruff check .
 - the status lifecycle and cancel window
 - per-user isolation over MCP and group-order guardrails
 - Hinglish yes/no replies and allergies said in Hindi, meal-slot hours and weekend suggestions
+- ETA (prep, travel and pickup) and opening hours that cross midnight
 - Genie conversations: clarifying questions, "make it two", "swap the … for something less spicy",
   refusals with alternatives, Hinglish, the usual order, tracking and cancelling
 - the LLM planner, with a scripted model that tries to add a peanut dish, call `place_order` itself and
